@@ -76,7 +76,7 @@ function(pace_add_cpp_unit_test)
         COMMAND "${TESTS_BIN_DIR}/${TEST_NAME}"
         WORKING_DIRECTORY "${${PROJECT_NAME}_ROOT}"
     )
-    # Add Matlab dll directory to the CTest path
+    # Add Matlab dll directory to the CTest path / Linux RPATH compatibility
     if(WIN32 AND "${TEST_MEX_TEST}")
         set_tests_properties("${_full_test_name}" PROPERTIES
             ENVIRONMENT "PATH=${Matlab_DLL_DIR}"
@@ -90,38 +90,119 @@ function(pace_add_cpp_unit_test)
                 VS_DEBUGGER_ENVIRONMENT
                     "PATH=${Matlab_DLL_DIR};%PATH%\n${_proj_root_upper}=${${PROJECT_NAME}_ROOT}"
         )
-        SET(ADD_STD_LIB "")
-    else()
-         get_filename_component(COMPILER_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
-	 set_target_properties("${TEST_NAME}"
-	    PROPERTIES
-	    BUILD_RPATH "${COMPILER_DIR}/../lib64"
-	 )
-	 #set_target_properties("${TEST_NAME}"
-	 #   PROPERTIES
-	 #   BUILD_RPATH "${Matlab_DLL_DIR}"
-	 #   )
-	SET(ADD_STD_LIB "stdc++")
-	#SET(ADD_STD_LIB "")
+    elseif(UNIX AND NOT APPLE)
+        get_filename_component(_compiler_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+        set(_build_rpath "${_compiler_dir}/../lib64")
 
+        if("${TEST_MEX_TEST}")
+            _pace_detect_matlab_libstdcpp(_use_matlab_libstdcpp _matlab_sys_os_dir)
+            if(_use_matlab_libstdcpp)
+                list(PREPEND _build_rpath "${_matlab_sys_os_dir}")
+                target_link_options("${TEST_NAME}" PRIVATE
+                    "-Wl,-rpath-link,${_matlab_sys_os_dir}"
+                )
+                if(DEFINED ENV{LD_LIBRARY_PATH} AND NOT "$ENV{LD_LIBRARY_PATH}" STREQUAL "")
+                    set(_test_ld_path "${_matlab_sys_os_dir}:$ENV{LD_LIBRARY_PATH}")
+                else()
+                    set(_test_ld_path "${_matlab_sys_os_dir}")
+                endif()
+                set_tests_properties("${_full_test_name}" PROPERTIES
+                    ENVIRONMENT "LD_LIBRARY_PATH=${_test_ld_path}"
+                )
+            endif()
+        endif()
 
+        set_target_properties("${TEST_NAME}" PROPERTIES
+            BUILD_RPATH "${_build_rpath}"
+        )
     endif()
     # If MEX_TEST flag was passed to function, link to Matlab libraries
     MESSAGE("TEST_LIBRARIES: ${TEST_LIBRARIES}")
     if("${TEST_MEX_TEST}")
-        #target_link_options("${TEST_NAME}" PRIVATE -nostdlib)
         target_link_libraries("${TEST_NAME}" PRIVATE
             gtest_main
             gtest
             "${TEST_LIBRARIES}"
             "${Matlab_LIBRARIES}"
-            "${ADD_STD_LIB}"
-            )
+        )
         target_include_directories(
             "${TEST_NAME}" PRIVATE "${Matlab_INCLUDE_DIRS}")
     else()
         target_link_libraries("${TEST_NAME}" PRIVATE gtest_main ${TEST_LIBRARIES})
     endif()
-    
 
+endfunction()
+
+function(_pace_get_libstdcpp_minor_version lib_path out_ver)
+    set(_ver -1)
+    if(EXISTS "${lib_path}")
+        file(REAL_PATH "${lib_path}" _real_path)
+        if(_real_path MATCHES "libstdc\\+\\+\\.so\\.6\\.0\\.([0-9]+)$")
+            set(_ver "${CMAKE_MATCH_1}")
+        else()
+            find_program(_readelf_exe NAMES readelf)
+            if(_readelf_exe)
+                execute_process(
+                    COMMAND "${_readelf_exe}" --version-info "${_real_path}"
+                    OUTPUT_VARIABLE _ver_out
+                    ERROR_QUIET
+                )
+                string(REGEX MATCHALL "GLIBCXX_3\\.4\\.([0-9]+)" _matches "${_ver_out}")
+                foreach(_m IN LISTS _matches)
+                    if(_m MATCHES "GLIBCXX_3\\.4\\.([0-9]+)$" AND CMAKE_MATCH_1 GREATER _ver)
+                        set(_ver "${CMAKE_MATCH_1}")
+                    endif()
+                endforeach()
+            endif()
+        endif()
+    endif()
+    set(${out_ver} "${_ver}" PARENT_SCOPE)
+endfunction()
+
+function(_pace_detect_matlab_libstdcpp out_use_matlab out_sys_os_dir)
+    set(_sys_os_dir "${Matlab_ROOT_DIR}/sys/os/glnxa64")
+    get_property(_cached_set GLOBAL PROPERTY _PACE_USE_MATLAB_LIBSTDCPP SET)
+    if(_cached_set)
+        get_property(_use_matlab GLOBAL PROPERTY _PACE_USE_MATLAB_LIBSTDCPP)
+        set(${out_use_matlab} "${_use_matlab}" PARENT_SCOPE)
+        set(${out_sys_os_dir} "${_sys_os_dir}" PARENT_SCOPE)
+        return()
+    endif()
+
+    set(_use_matlab FALSE)
+    set(_matlab_libstdcpp "${_sys_os_dir}/libstdc++.so.6")
+    if(EXISTS "${_matlab_libstdcpp}")
+        execute_process(
+            COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=libstdc++.so.6
+            OUTPUT_VARIABLE _sys_libstdcpp
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+        )
+        if(NOT _sys_libstdcpp OR NOT IS_ABSOLUTE "${_sys_libstdcpp}" OR NOT EXISTS "${_sys_libstdcpp}")
+            find_file(_sys_libstdcpp_found
+                NAMES libstdc++.so.6
+                PATHS /lib64 /usr/lib64 /usr/lib/x86_64-linux-gnu /lib/x86_64-linux-gnu
+                NO_DEFAULT_PATH
+            )
+            if(_sys_libstdcpp_found)
+                set(_sys_libstdcpp "${_sys_libstdcpp_found}")
+            endif()
+            unset(_sys_libstdcpp_found CACHE)
+        endif()
+
+        _pace_get_libstdcpp_minor_version("${_matlab_libstdcpp}" _matlab_ver)
+        _pace_get_libstdcpp_minor_version("${_sys_libstdcpp}" _sys_ver)
+
+        if(_matlab_ver GREATER -1 AND _sys_ver GREATER -1 AND _matlab_ver GREATER _sys_ver)
+            set(_use_matlab TRUE)
+        endif()
+        message(STATUS
+            "[PACE] libstdc++.so.6 compatibility check: OS=${_sys_ver} (${_sys_libstdcpp}), "
+            "MATLAB=${_matlab_ver} (${_matlab_libstdcpp}) -> use MATLAB sys/os: ${_use_matlab}"
+        )
+    endif()
+
+    set_property(GLOBAL PROPERTY _PACE_USE_MATLAB_LIBSTDCPP "${_use_matlab}")
+    set(${out_use_matlab} "${_use_matlab}" PARENT_SCOPE)
+    set(${out_sys_os_dir} "${_sys_os_dir}" PARENT_SCOPE)
 endfunction()
