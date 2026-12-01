@@ -83,8 +83,13 @@ classdef test_change_crystal_bragg_fine < TestCase
         function setUp(~)
             hpc = hpc_config;
             hpc.saveable = false;
-            hpc.build_sqw_in_parallel=0;
+            hpc.build_sqw_in_parallel=false;
+            hpc.parallel_multifit = false;
             hpc.combine_sqw_using = 'mex_code';
+        end
+        function tearDown(obj)
+            hpc = hpc_config;
+            hpc.set_stored_data(obj.hpc_config_data);
         end
 
         function test_alignment_from_bragg_peaks(obj)
