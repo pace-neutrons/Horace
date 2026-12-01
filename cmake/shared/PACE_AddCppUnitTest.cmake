@@ -98,8 +98,13 @@ function(pace_add_cpp_unit_test)
             _pace_detect_matlab_libstdcpp(_use_matlab_libstdcpp _matlab_sys_os_dir)
             if(_use_matlab_libstdcpp)
                 list(PREPEND _build_rpath "${_matlab_sys_os_dir}")
+                # gcc-toolset-N uses a linker script INPUT(/usr/lib64/libstdc++.so.6 -lstdc++_nonshared),
+                # bypassing -rpath-link for libstdc++.so.6 during executable linking. Shared targets
+                # (.mexa64) default to --allow-shlib-undefined; apply it here so ld defers MATLAB's
+                # newer GLIBCXX references to runtime where BUILD_RPATH/LD_LIBRARY_PATH loads MATLAB's copy.
                 target_link_options("${TEST_NAME}" PRIVATE
                     "-Wl,-rpath-link,${_matlab_sys_os_dir}"
+                    "-Wl,--allow-shlib-undefined"
                 )
                 if(DEFINED ENV{LD_LIBRARY_PATH} AND NOT "$ENV{LD_LIBRARY_PATH}" STREQUAL "")
                     set(_test_ld_path "${_matlab_sys_os_dir}:$ENV{LD_LIBRARY_PATH}")
