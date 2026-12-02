@@ -63,6 +63,7 @@ classdef test_change_crystal_bragg_coarse < TestCaseWithSave
             obj.hpc_conf_to_restore = obj.hpc_config_holder.get_data_to_store();
             obj.hpc_config_holder.build_sqw_in_parallel = false;
             obj.hpc_config_holder.combine_sqw_using = 'mex_code';
+            obj.hpc_config_holder.parallel_multifit = false;            
         end
         function tearDown(obj)
             obj.hpc_config_holder.set_stored_data(obj.hpc_conf_to_restore);

@@ -15,9 +15,9 @@ classdef test_rand_like< TestCase
             this = this@TestCase(name);
             this.this_folder = fileparts(which('test_rand_like.m'));
             ref_file = fullfile(this.this_folder,this.test_ref_f);
-            old_matlab = verLessThan('MATLAB','9.13');
-            % Matlab after 2021a calculates rand-like sequence differently,
-            % so two types of results are available
+            old_matlab = verLessThan('MATLAB','9.12');
+            % Matlab after 2021b (9.11) calculates rand-like
+            % sequence differently, so two types of results are available
             if is_file(ref_file)
                 ld = load(ref_file);
                 ref_struc = ld.ref_struc;
